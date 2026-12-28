@@ -3,16 +3,11 @@ name: ci
 on:
   push:
     branches: ["main"]
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-  # `pull_request_target` as well: its job definitions load from main, so a
-  # pull request editing this file can't rewrite the ones that post `lanes` as
-  # the lanes App (`init` and `finalize`). Two rules keep that safe: every job
-  # that reads the pull request checks out its merge ref explicitly, and no job
-  # that runs its code names a secret or holds a write token.
-  #
-  # TEMPORARY: `pull_request` and the `lanes` job stay until the
-  # ruleset takes `lanes` from the App. Until then a pull request runs twice.
+  # `pull_request_target`, not `pull_request`: its job definitions load from
+  # main, so a pull request editing this file can't rewrite the ones that post
+  # `lanes` as the lanes App (`init` and `finalize`). Two rules keep that safe:
+  # every job that reads the pull request checks out its merge ref explicitly,
+  # and no job that runs its code names a secret or holds a write token.
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
 
@@ -22,9 +17,8 @@ permissions:
 
 jobs:
   # Posts a pending `lanes` status as the lanes App before anything else runs.
-  # Only where the workflow file is main's: `pull_request` runs the pull
-  # request's own copy, and the `lanes` environment admits only main. No
-  # checkout: it reads nothing from the pull request.
+  # Only on main's own copy of this file, the one ref the `lanes` environment
+  # admits. No checkout: it reads nothing from the pull request.
   init:
     name: init
     if: github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch'
@@ -62,7 +56,7 @@ jobs:
   # TODO: replace this with the project's real jobs (test, build, lint,
   # ...), each carrying `needs: classify` and
   # `if: needs.classify.outputs.docs_only != 'true'`. Add each job's name
-  # to the `lanes` job's own `needs:` and `results:` below, and delete this
+  # to the `finalize` job's `needs:` and `results:` below, and delete this
   # placeholder once a real job exists -- see mikelward/lanes's README for
   # the documented shape.
   placeholder:
@@ -73,32 +67,10 @@ jobs:
     steps:
       - run: echo "no real jobs yet -- see the TODO in this file"
 
-  lanes:
-    name: lanes
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [classify, placeholder]
-    if: always()
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.event.pull_request.number && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
-          # checkout refuses a fork's ref under pull_request_target without
-          # this. Safe: no job here that runs it holds a secret or a write token.
-          allow-unsafe-pr-checkout: true
-          persist-credentials: false
-      - uses: mikelward/lanes@main
-        with:
-          mode: gate
-          pr: ${{ github.event.pull_request.number }}
-          classify-result: ${{ needs.classify.result }}
-          base-sha: ${{ needs.classify.outputs.base_sha }}
-          results: placeholder=${{ needs.placeholder.result }}
-
-  # Publishes the verdict as the App's `lanes` status, which is what the
-  # ruleset is to require once the App has posted it. The `lanes` job above is
-  # not skipped on `pull_request_target`: GitHub counts a skipped required
-  # check as passed.
+  # Publishes the verdict as the App's `lanes` status, the check the ruleset
+  # requires. Always runs, and passes only when the jobs it waits for passed,
+  # or when they were skipped and the engine confirms from the pull request's
+  # own diff and commits that it could skip them.
   finalize:
     name: Publish the lanes status
     runs-on: ubuntu-latest
